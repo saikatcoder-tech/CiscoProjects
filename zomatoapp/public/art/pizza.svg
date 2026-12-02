@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 320">
+ <defs>
+  <radialGradient id="crust"><stop offset=".76" stop-color="#b95824"/><stop offset=".9" stop-color="#ffce76"/><stop offset="1" stop-color="#bb682f"/></radialGradient>
+  <g id="tom"><circle r="16" fill="#b63a27"/><circle r="12" fill="#f46235"/><path d="m-7-4 4 2m4-6-1 5m7 4-5-1m-4 6 2-4" stroke="#ffe0a2" stroke-width="2.6" stroke-linecap="round"/></g>
+  <g id="leaf"><path d="M0 0Q-25-3-31-26Q-4-31 0 0" fill="#367149"/><path d="m-23-21 22 20" fill="none" stroke="#92a857" stroke-width="2"/><path d="M0 0Q-4-19 14-27Q23-9 0 0" fill="#558947"/></g>
+ </defs>
+ <g transform="rotate(-13 200 160)">
+ <ellipse cx="198" cy="177" rx="161" ry="127" fill="#53271d" opacity=".27"/>
+ <ellipse cx="200" cy="163" rx="161" ry="127" fill="#994d25"/><ellipse cx="200" cy="156" rx="160" ry="126" fill="url(#crust)"/>
+ <ellipse cx="200" cy="156" rx="143" ry="109" fill="#c34628"/>
+ <path d="M72 141Q72 100 118 89Q135 62 180 65Q217 49 240 67Q285 63 298 97Q334 104 328 146Q348 179 315 195Q309 232 268 230Q245 264 205 249Q166 267 137 242Q94 242 90 207Q54 181 72 141Z" fill="#ffce70"/>
+ <g fill="#fff0b0"><ellipse cx="140" cy="115" rx="30" ry="18"/><ellipse cx="252" cy="124" rx="32" ry="19"/><ellipse cx="174" cy="198" rx="33" ry="23"/><ellipse cx="279" cy="187" rx="21" ry="16"/></g>
+ <use href="#tom" x="109" y="146"/><use href="#tom" x="186" y="94"/><use href="#tom" x="288" y="131"/><use href="#tom" x="237" y="211"/><use href="#tom" x="132" y="212"/><use href="#tom" x="205" y="158"/>
+ <use href="#leaf" transform="translate(154 147) rotate(-23)"/><use href="#leaf" transform="translate(249 103) rotate(70)"/><use href="#leaf" transform="translate(263 177) rotate(145)"/><use href="#leaf" transform="translate(187 221) rotate(5)"/>
+ <g fill="#a76b31"><ellipse cx="106" cy="76" rx="8" ry="3"/><ellipse cx="194" cy="42" rx="9" ry="3"/><ellipse cx="270" cy="57" rx="6" ry="3"/><ellipse cx="231" cy="267" rx="9" ry="3"/><circle cx="53" cy="167" r="3"/><circle cx="344" cy="159" r="3"/><circle cx="164" cy="167" r="3"/><circle cx="222" cy="126" r="3"/><circle cx="113" cy="179" r="3"/></g>
+ </g>
+</svg>
