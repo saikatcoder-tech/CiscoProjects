@@ -116,11 +116,84 @@ def test_get_and_update_device_share_registered_state() -> None:
         assert client.get("/devices").json() == [updated.json()]
 
 
-def test_missing_device_returns_not_found() -> None:
-    path = f"/devices/{uuid4()}"
+def test_device_summary_is_empty_before_registration() -> None:
     with TestClient(create_app()) as client:
-        assert client.get(path).status_code == 404
-        assert client.patch(f"{path}/status", json={"status": "online"}).status_code == 404
+        response = client.get("/devices/summary")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_devices": 0,
+        "online_count": 0,
+        "offline_count": 0,
+        "device_types": [],
+    }
+
+
+def test_device_summary_counts_statuses_and_sorts_unique_types() -> None:
+    with TestClient(create_app()) as client:
+        for index, (device_type, device_status) in enumerate(
+            [("switch", "online"), ("router", "offline"), ("switch", "online")], start=1
+        ):
+            created = client.post(
+                "/devices",
+                json={
+                    "name": f"device-{index}",
+                    "device_type": device_type,
+                    "ip_address": f"192.0.2.{index}",
+                    "status": device_status,
+                },
+            )
+            assert created.status_code == 201
+
+        response = client.get("/devices/summary")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_devices": 3,
+        "online_count": 2,
+        "offline_count": 1,
+        "device_types": ["router", "switch"],
+    }
+
+
+def test_probe_simulates_reachability_without_changing_device_state() -> None:
+    with TestClient(create_app()) as client:
+        created = client.post(
+            "/devices",
+            json={
+                "name": "switch-01",
+                "device_type": "switch",
+                "ip_address": "192.0.2.1",
+                "status": "offline",
+            },
+        )
+        assert created.status_code == 201
+        device = created.json()
+        path = f"/devices/{device['device_id']}"
+
+        response = client.get(f"{path}/probe")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "device_id": device["device_id"],
+            "reachable": True,
+            "simulated": True,
+        }
+        assert client.get(path).json() == device
+        assert client.get("/alerts").json() == []
+
+
+def test_missing_device_returns_not_found() -> None:
+    device_id = uuid4()
+    path = f"/devices/{device_id}"
+    with TestClient(create_app()) as client:
+        fetched = client.get(path)
+        updated = client.patch(f"{path}/status", json={"status": "online"})
+        probed = client.get(f"{path}/probe")
+
+    for response in (fetched, updated, probed):
+        assert response.status_code == 404
+        assert response.json() == {"detail": f"Device {device_id} not found"}
 
 
 def test_duplicate_device_id_returns_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +202,10 @@ def test_duplicate_device_id_returns_conflict(monkeypatch: pytest.MonkeyPatch) -
     payload = {"name": "switch-01", "device_type": "switch", "ip_address": "192.0.2.1"}
     with TestClient(create_app()) as client:
         assert client.post("/devices", json=payload).status_code == 201
-        assert client.post("/devices", json=payload).status_code == 409
+        response = client.post("/devices", json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": f"Device {device_id} already exists"}
 
 
 def test_health_returns_ok() -> None:
