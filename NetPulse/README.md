@@ -3,7 +3,7 @@
 NetPulse is a FastAPI app for registering and listing devices. Routes handle HTTP,
 the service handles device registration, lookup, and status changes, and the
 repository stores devices and alerts in SQLite. The event module logs
-`device.created` at INFO and saves a UTC-timestamped alert whenever an online
+`device_registered` at INFO and saves a UTC-timestamped alert whenever an online
 device goes offline.
 
 From this directory, install dependencies and start the server:
@@ -60,6 +60,39 @@ to update it. After restarting Uvicorn from the same directory, use
 Run `python -m examples.sqlite_crud_demo` to see all four CRUD actions,
 including Delete, against a temporary database. There is no public Delete
 endpoint, and the demo does not open `netpulse.db`.
+
+### Trace a request
+
+Every response carries `X-Request-ID`. A supplied ID is accepted only if it
+contains 1–64 ASCII letters, digits, underscores, or hyphens; otherwise NetPulse
+generates one. `request_id` correlates log events for one HTTP request, while
+`device_id` is the UUID identifying the same device across requests. Use the
+UUID returned by registration:
+
+```powershell
+$response = Invoke-WebRequest -Method Patch `
+  -Uri "http://127.0.0.1:8000/devices/$deviceId/status" `
+  -Headers @{"X-Request-ID"="lab-trace-401"} `
+  -ContentType "application/json" -Body '{"status":"offline"}'
+$response.Headers["X-Request-ID"]
+```
+
+Search the console for `lab-trace-401`. Application logs are JSON, for example:
+
+```json
+{"event":"request_completed","level":"info","timestamp":"2026-01-01T00:00:00Z","request_id":"lab-trace-401","method":"PATCH","path":"/devices/{device_id}/status","status_code":200,"duration_ms":4.2}
+```
+
+INFO records workflow and completion, WARNING records handled 404/409 domain
+errors, and ERROR records unexpected failures with exception type and stack
+frames. Workflow events describe staged changes; use the completion status to
+distinguish committed requests from failures. Uvicorn's own logs are separate;
+use `--no-access-log` to omit its plain-text access lines and rely on
+`request_completed` instead.
+Never put credentials, bodies, query strings, personal data, or sensitive
+nested values in logs. Case-insensitive masking of top-level `password`,
+`token`, `api_key`, `authorization`, and `secret` fields is a last-resort
+safety net, not a substitute for choosing safe fields.
 
 ### Compare sequential and concurrent probes
 

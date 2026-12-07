@@ -4,3 +4,5 @@ uvicorn
 pydantic>=2,<3
 pytest
 httpx2
+httpx
+structlog

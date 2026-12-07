@@ -1,5 +1,7 @@
 from uuid import UUID, uuid4
 
+import structlog
+
 from app import events
 from app.models import (
     AlertResponse,
@@ -10,13 +12,19 @@ from app.models import (
 )
 from app.repositories.contracts import DeviceRepository
 
+logger = structlog.get_logger(__name__)
+
 
 class DeviceAlreadyExistsError(ValueError):
-    pass
+    def __init__(self, device_id: UUID) -> None:
+        self.device_id = device_id
+        super().__init__(f"Device {device_id} already exists")
 
 
 class DeviceNotFoundError(LookupError):
-    pass
+    def __init__(self, device_id: UUID) -> None:
+        self.device_id = device_id
+        super().__init__(f"Device {device_id} not found")
 
 
 class DeviceService:
@@ -47,7 +55,7 @@ class DeviceService:
     def register(self, data: DeviceCreate) -> DeviceResponse:
         device_id = uuid4()
         if self._repository.get_device(device_id) is not None:
-            raise DeviceAlreadyExistsError(f"Device {device_id} already exists")
+            raise DeviceAlreadyExistsError(device_id)
 
         device = DeviceResponse(
             device_id=device_id,
@@ -63,7 +71,7 @@ class DeviceService:
     def get_device(self, device_id: UUID) -> DeviceResponse:
         device = self._repository.get_device(device_id)
         if device is None:
-            raise DeviceNotFoundError(f"Device {device_id} not found")
+            raise DeviceNotFoundError(device_id)
         return device
 
     get = get_device
@@ -72,7 +80,9 @@ class DeviceService:
         previous = self.get_device(device_id)
         updated = self._repository.update_status(device_id, status)
         if updated is None:
-            raise DeviceNotFoundError(f"Device {device_id} not found")
+            raise DeviceNotFoundError(device_id)
+        if previous.status != updated.status:
+            logger.info("device_status_changed", device_id=str(device_id))
         if previous.status == "online" and updated.status == "offline":
             events.create_offline_alert(self._repository, device_id)
         return updated

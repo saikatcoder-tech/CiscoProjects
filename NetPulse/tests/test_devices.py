@@ -1,12 +1,13 @@
-import logging
+import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+import structlog
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pytest import LogCaptureFixture
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -34,6 +35,99 @@ def temporary_database(
         engine.dispose()
 
 
+@pytest.fixture
+def traced_app() -> Iterator[FastAPI]:
+    app = create_app()
+
+    def override_get_session() -> Iterator[Session]:
+        yield from database.get_session()
+
+    app.dependency_overrides[database.get_session] = override_get_session
+    try:
+        yield app
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("supplied", [None, "lab-trace-101", "invalid value", "x" * 65])
+def test_request_id_header_and_completion(
+    traced_app: FastAPI, capfd: pytest.CaptureFixture[str], supplied: str | None,
+) -> None:
+    headers = {"X-Request-ID": supplied} if supplied is not None else {}
+    with TestClient(traced_app) as client:
+        response = client.get("/health?token=not-for-logs", headers=headers)
+    assert response.status_code == 200
+    request_id = response.headers["X-Request-ID"]
+    if supplied == "lab-trace-101":
+        assert request_id == supplied
+    else:
+        assert UUID(hex=request_id).hex == request_id
+    output = capfd.readouterr().err
+    assert "not-for-logs" not in output
+    event, = map(json.loads, output.splitlines())
+    assert event["event"] == "request_completed"
+    assert event["request_id"] == request_id
+    assert event["level"] == "info"
+    assert event["path"] == "/health"
+    assert event["method"] == "GET"
+    assert event["status_code"] == 200
+    assert event["duration_ms"] >= 0
+    assert datetime.fromisoformat(event["timestamp"]).utcoffset() == timedelta(0)
+
+
+def test_offline_workflow_and_missing_device_use_request_context(
+    traced_app: FastAPI, capfd: pytest.CaptureFixture[str],
+) -> None:
+    with TestClient(traced_app) as client:
+        created = client.post(
+            "/devices",
+            json={"name": "trace-switch", "device_type": "switch", "ip_address": "192.0.2.1"},
+        )
+        assert created.status_code == 201
+        device_id = created.json()["device_id"]
+        path = f"/devices/{device_id}/status"
+        headers = {"X-Request-ID": "lab-trace-401"}
+        response = client.patch(path, json={"status": "offline"}, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["X-Request-ID"] == "lab-trace-401"
+        assert client.patch(path, json={"status": "offline"}).status_code == 200
+        assert [alert["device_id"] for alert in client.get("/alerts").json()] == [device_id]
+        missing_id = str(uuid4())
+        missing = client.get(
+            f"/devices/{missing_id}", headers={"X-Request-ID": "lab-trace-301"}
+        )
+        assert missing.status_code == 404
+        assert missing.headers["X-Request-ID"] == "lab-trace-301"
+
+    events = list(map(json.loads, capfd.readouterr().err.splitlines()))
+    workflow = [e for e in events if e["request_id"] == "lab-trace-401"]
+    assert [e["event"] for e in workflow] == [
+        "device_status_changed", "offline_alert_created", "request_completed",
+    ]
+    assert [e["device_id"] for e in workflow[:2]] == [device_id, device_id]
+    assert workflow[-1]["path"] == "/devices/{device_id}/status"
+    assert sum(e["event"] == "offline_alert_created" for e in events) == 1
+    failure = [e for e in events if e["request_id"] == "lab-trace-301"]
+    assert [e["event"] for e in failure] == ["device_not_found", "request_completed"]
+    assert failure[0]["level"] == "warning"
+    assert failure[0]["device_id"] == missing_id
+    assert failure[1]["status_code"] == 404
+
+
+def test_sensitive_log_fields_are_masked(
+    traced_app: FastAPI, capfd: pytest.CaptureFixture[str],
+) -> None:
+    with TestClient(traced_app):
+        structlog.get_logger("app.test").info(
+            "redaction_demo", device_id="RTR-TEST", ToKeN="DEMO-DO-NOT-USE"
+        )
+    output = capfd.readouterr().err
+    assert "DEMO-DO-NOT-USE" not in output
+    event = json.loads(output)
+    assert event["ToKeN"] == "***"
+    assert event["device_id"] == "RTR-TEST"
+
+
 def test_devices_and_alerts_survive_app_restart() -> None:
     with TestClient(create_app()) as client:
         created = client.post(
@@ -52,7 +146,9 @@ def test_devices_and_alerts_survive_app_restart() -> None:
         assert client.get("/alerts").json() == alerts
 
 
-def test_commit_failure_rolls_back_status_and_alert() -> None:
+def test_commit_failure_rolls_back_status_and_alert(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     def fail_commit(session: Session) -> None:
         session.flush()
         raise RuntimeError("simulated commit failure")
@@ -66,9 +162,25 @@ def test_commit_failure_rolls_back_status_and_alert() -> None:
         path = f"/devices/{created.json()['device_id']}"
         event.listen(database.SessionLocal, "before_commit", fail_commit, once=True)
 
-        assert client.patch(f"{path}/status", json={"status": "offline"}).status_code == 500
+        failed = client.patch(
+            f"{path}/status",
+            json={"status": "offline"},
+            headers={"X-Request-ID": "rollback-trace"},
+        )
+        assert failed.status_code == 500
+        assert failed.headers["X-Request-ID"] == "rollback-trace"
         assert client.get(path).json() == created.json()
         assert client.get("/alerts").json() == []
+
+    output = capfd.readouterr().err
+    assert "simulated commit failure" not in output
+    events = [event for event in map(json.loads, output.splitlines())
+              if event["request_id"] == "rollback-trace"]
+    assert [event["event"] for event in events[-2:]] == ["request_failed", "request_completed"]
+    assert events[-2]["level"] == "error"
+    assert events[-2]["error_type"] == "RuntimeError"
+    assert events[-2]["stack_trace"]
+    assert events[-1]["status_code"] == 500
 
 
 def test_request_failure_after_staging_status_and_alert_rolls_back(
@@ -129,9 +241,8 @@ def test_openapi_documents_valid_examples_and_device_errors() -> None:
     [({}, "online"), ({"status": "offline"}, "offline")],
 )
 def test_create_device_lists_it_and_emits_event(
-    caplog: LogCaptureFixture, status_fields: dict[str, str], expected_status: str
+    capfd: pytest.CaptureFixture[str], status_fields: dict[str, str], expected_status: str
 ) -> None:
-    caplog.set_level(logging.INFO, logger="app.events")
     with TestClient(create_app()) as client:
         assert client.get("/devices").json() == []
 
@@ -155,9 +266,11 @@ def test_create_device_lists_it_and_emits_event(
         }
         assert client.get("/devices").json() == [device]
 
-    assert [record.message for record in caplog.records if record.name == "app.events"] == [
-        "device.created"
-    ]
+    events = [json.loads(line) for line in capfd.readouterr().err.splitlines()]
+    registered = [event for event in events if event["event"] == "device_registered"]
+    assert len(registered) == 1
+    assert registered[0]["device_id"] == device["device_id"]
+    assert registered[0]["level"] == "info"
 
 
 @pytest.mark.parametrize(

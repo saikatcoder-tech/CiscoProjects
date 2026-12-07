@@ -1,15 +1,16 @@
-import logging
 from datetime import datetime, timezone
 from uuid import UUID
+
+import structlog
 
 from app.models import AlertResponse, DeviceResponse
 from app.repositories.contracts import DeviceRepository
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 def publish_device_created(device: DeviceResponse) -> None:
-    logger.info("device.created", extra={"device_id": str(device.device_id)})
+    logger.info("device_registered", device_id=str(device.device_id))
 
 
 def create_offline_alert(repository: DeviceRepository, device_id: UUID) -> None:
@@ -19,3 +20,4 @@ def create_offline_alert(repository: DeviceRepository, device_id: UUID) -> None:
         timestamp=datetime.now(timezone.utc),
     )
     repository.save_alert(alert)
+    logger.info("offline_alert_created", device_id=str(device_id))

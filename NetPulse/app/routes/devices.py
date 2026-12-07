@@ -1,11 +1,14 @@
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, status
 from starlette.concurrency import run_in_threadpool
 
 from app.dependencies import DeviceServiceDependency
 from app.models import DeviceCreate, DeviceResponse, DeviceSummaryResponse, ErrorResponse, StatusUpdate
 from app.services.probe import simulate_device_probe
+
+logger = structlog.get_logger(__name__)
 
 
 def create_device_router() -> APIRouter:
@@ -26,6 +29,7 @@ def create_device_router() -> APIRouter:
         },
     )
     def create_device(data: DeviceCreate, service: DeviceServiceDependency) -> DeviceResponse:
+        logger.info("device_registration_requested")
         return service.register(data)
 
     @router.get("/summary")
