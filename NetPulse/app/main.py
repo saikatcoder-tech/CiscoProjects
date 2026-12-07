@@ -9,6 +9,7 @@ from app.db import database
 from app.logging_config import configure_logging
 from app.request_tracing import RequestTracingMiddleware
 from app.routes.alerts import create_alert_router
+from app.routes.analytics import router as analytics_router
 from app.routes.devices import create_device_router
 from app.routes.health import router as health_router
 from app.services.device_service import (
@@ -67,6 +68,7 @@ def create_app() -> FastAPI:
 
     app.include_router(create_device_router())
     app.include_router(create_alert_router())
+    app.include_router(analytics_router)
     app.include_router(health_router)
     return app
 

@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import database
+from app.db.models import AlertRow, DeviceRow
 from app.main import create_app
 from app.models import AlertResponse, DeviceCreate, StatusUpdate
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
@@ -48,6 +49,63 @@ def traced_app() -> Iterator[FastAPI]:
         yield app
     finally:
         app.dependency_overrides.clear()
+
+
+def test_device_analytics_empty(traced_app: FastAPI) -> None:
+    with TestClient(traced_app) as client:
+        response = client.get("/analytics/devices")
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_devices": 0,
+        "online_count": 0,
+        "offline_count": 0,
+        "counts_by_type": [],
+        "total_alerts": 0,
+        "alert_counts_by_device": [],
+        "repeated_alert_devices": [],
+        "latest_alerts": [],
+    }
+
+
+def test_device_analytics_groups_and_ranks(traced_app: FastAPI) -> None:
+    router, switch, spare = uuid4(), uuid4(), uuid4()
+    now = datetime(2026, 1, 1)
+    with database.SessionLocal.begin() as session:
+        session.add_all([
+            DeviceRow(device_id=router, name="Router", device_type="router",
+                      ip_address="192.0.2.1", status="online"),
+            DeviceRow(device_id=switch, name="Switch", device_type="switch",
+                      ip_address="192.0.2.2", status="online"),
+            DeviceRow(device_id=spare, name="Spare", device_type="router",
+                      ip_address="192.0.2.3", status="offline"),
+            AlertRow(id=1, device_id=router, message="first", timestamp=now),
+            AlertRow(id=2, device_id=router, message="tie winner", timestamp=now),
+            AlertRow(id=3, device_id=router, message="older", timestamp=now - timedelta(days=1)),
+            AlertRow(id=4, device_id=switch, message="newest", timestamp=now + timedelta(days=1)),
+            AlertRow(id=5, device_id=uuid4(), message="unmatched", timestamp=now),
+        ])
+    with TestClient(traced_app) as client:
+        response = client.get("/analytics/devices", headers={"X-Request-ID": "analytics-test"})
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == "analytics-test"
+    data = response.json()
+    assert (data["total_devices"], data["online_count"], data["offline_count"]) == (3, 2, 1)
+    assert data["counts_by_type"] == [
+        {"device_type": "router", "online_count": 1, "offline_count": 1},
+        {"device_type": "switch", "online_count": 1, "offline_count": 0},
+    ]
+    assert data["total_alerts"] == 5
+    assert data["alert_counts_by_device"] == [
+        {"device_id": str(router), "device_name": "Router", "alert_count": 3},
+        {"device_id": str(spare), "device_name": "Spare", "alert_count": 0},
+        {"device_id": str(switch), "device_name": "Switch", "alert_count": 1},
+    ]
+    assert data["repeated_alert_devices"] == data["alert_counts_by_device"][:1]
+    assert [item["id"] for item in data["latest_alerts"]] == [4, 2]
+    assert data["latest_alerts"][1] == {
+        "id": 2, "device_id": str(router), "device_name": "Router",
+        "message": "tie winner", "timestamp": "2026-01-01T00:00:00Z",
+    }
 
 
 @pytest.mark.parametrize("supplied", [None, "lab-trace-101", "invalid value", "x" * 65])

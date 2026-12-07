@@ -153,3 +153,13 @@ The service and offline alert handler use the
 [`DeviceRepository`](app/repositories/contracts.py) protocol.
 Both repositories satisfy it without inheriting from it. The device and alert
 routes use the same request-scoped service dependency.
+
+### Device and alert analytics
+
+Open `GET /analytics/devices` in Swagger (`http://127.0.0.1:8000/docs`).
+This read-only endpoint returns device totals and online/offline counts
+overall and by type. Per-device alert counts include devices without alerts;
+repeated-alert devices have more than one alert. Latest alerts contain one
+entry per device with alerts, newest first, using the higher alert ID to break
+timestamp ties. The total counts all alert rows; device-specific results only
+include alerts associated with existing devices.

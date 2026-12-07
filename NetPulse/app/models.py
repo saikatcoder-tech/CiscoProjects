@@ -58,5 +58,33 @@ class AlertResponse(BaseModel):
     timestamp: datetime
 
 
+class DeviceTypeAnalytics(BaseModel):
+    device_type: str
+    online_count: int
+    offline_count: int
+
+
+class DeviceAlertCount(BaseModel):
+    device_id: UUID
+    device_name: str
+    alert_count: int
+
+
+class LatestDeviceAlert(AlertResponse):
+    id: int
+    device_name: str
+
+
+class DeviceAnalyticsResponse(BaseModel):
+    total_devices: int
+    online_count: int
+    offline_count: int
+    counts_by_type: list[DeviceTypeAnalytics]
+    total_alerts: int
+    alert_counts_by_device: list[DeviceAlertCount]
+    repeated_alert_devices: list[DeviceAlertCount]
+    latest_alerts: list[LatestDeviceAlert]
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"]
