@@ -1,14 +1,104 @@
 import logging
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from pytest import LogCaptureFixture
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.db import database
 from app.main import create_app
-from app.models import DeviceCreate, StatusUpdate
+from app.models import AlertResponse, DeviceCreate, StatusUpdate
+from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services import device_service
+
+
+@pytest.fixture(autouse=True)
+def temporary_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'netpulse.db').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    try:
+        database.Base.metadata.create_all(bind=engine)
+        monkeypatch.setattr(database, "engine", engine)
+        monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+        yield
+    finally:
+        engine.dispose()
+
+
+def test_devices_and_alerts_survive_app_restart() -> None:
+    with TestClient(create_app()) as client:
+        created = client.post(
+            "/devices",
+            json={"name": "switch-01", "device_type": "switch", "ip_address": "192.0.2.1"},
+        )
+        assert created.status_code == 201
+        device_id = created.json()["device_id"]
+        updated = client.patch(f"/devices/{device_id}/status", json={"status": "offline"})
+        assert updated.status_code == 200
+        alerts = client.get("/alerts").json()
+        assert len(alerts) == 1
+
+    with TestClient(create_app()) as client:
+        assert client.get("/devices").json() == [updated.json()]
+        assert client.get("/alerts").json() == alerts
+
+
+def test_commit_failure_rolls_back_status_and_alert() -> None:
+    def fail_commit(session: Session) -> None:
+        session.flush()
+        raise RuntimeError("simulated commit failure")
+
+    with TestClient(create_app(), raise_server_exceptions=False) as client:
+        created = client.post(
+            "/devices",
+            json={"name": "switch-01", "device_type": "switch", "ip_address": "192.0.2.1"},
+        )
+        assert created.status_code == 201
+        path = f"/devices/{created.json()['device_id']}"
+        event.listen(database.SessionLocal, "before_commit", fail_commit, once=True)
+
+        assert client.patch(f"{path}/status", json={"status": "offline"}).status_code == 500
+        assert client.get(path).json() == created.json()
+        assert client.get("/alerts").json() == []
+
+
+def test_request_failure_after_staging_status_and_alert_rolls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    save_alert = SQLAlchemyDeviceRepository.save_alert
+
+    def stage_alert_then_fail(
+        self: SQLAlchemyDeviceRepository, alert: AlertResponse
+    ) -> None:
+        save_alert(self, alert)
+        raise RuntimeError("simulated failure after staging alert")
+
+    with TestClient(create_app()) as client:
+        created = client.post(
+            "/devices",
+            json={"name": "switch-01", "device_type": "switch", "ip_address": "192.0.2.1"},
+        )
+        assert created.status_code == 201
+        device_id = UUID(created.json()["device_id"])
+        monkeypatch.setattr(SQLAlchemyDeviceRepository, "save_alert", stage_alert_then_fail)
+
+        with pytest.raises(RuntimeError, match="simulated failure after staging alert"):
+            client.patch(f"/devices/{device_id}/status", json={"status": "offline"})
+
+    with database.SessionLocal() as session:
+        repository = SQLAlchemyDeviceRepository(session)
+        device = repository.get_device(device_id)
+        assert device is not None and device.status == "online"
+        assert repository.list_alerts() == []
 
 
 def test_openapi_documents_valid_examples_and_device_errors() -> None:

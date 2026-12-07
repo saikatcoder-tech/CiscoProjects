@@ -2,7 +2,7 @@
 
 NetPulse is a FastAPI app for registering and listing devices. Routes handle HTTP,
 the service handles device registration, lookup, and status changes, and the
-repository stores devices and alerts in memory. The event module logs
+repository stores devices and alerts in SQLite. The event module logs
 `device.created` at INFO and saves a UTC-timestamped alert whenever an online
 device goes offline.
 
@@ -12,6 +12,12 @@ From this directory, install dependencies and start the server:
 python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 ```
+
+Uvicorn is the ASGI server; FastAPI is the ASGI application it runs. Unlike
+the older synchronous WSGI interface, ASGI supports async endpoints such as
+the simulated probe. Synchronous SQLAlchemy calls must not block the async
+event loop: the database-only routes use `def`, and the async probe offloads
+its database lookup to a worker thread before awaiting the simulation.
 
 Open the [API docs](http://127.0.0.1:8000/docs) to try `POST /devices` with
 `{"name": "switch-01", "device_type": "switch", "ip_address": "192.0.2.1"}` or
@@ -25,10 +31,10 @@ and `device_types` (sorted, with no duplicates).
 `simulated: true` after a 0.2-second simulated delay. It returns `404` for an
 unknown device. It does not contact the device, change its status, or create alerts.
 `GET /alerts` lists stored alerts, and `GET /health` returns `{"status": "ok"}`.
-Use a single server process: the repository is shared across requests but not
-across workers. A restart (including an automatic reload with `--reload`)
-clears all devices and alerts. After restarting, `GET /devices` and `GET /alerts`
-return empty lists, and `GET /devices/summary` reports zero devices.
+Startup creates the tables in `netpulse.db` in the working directory. Devices
+and alerts survive restarts. Each request uses its own database session and
+commits before sending a success response; a failed write rolls back both the
+status update and its alert.
 
 FastAPI generates `/openapi.json` from the registered routes, their status codes
 and response metadata, and the JSON schemas from Pydantic models. Swagger UI
@@ -47,6 +53,14 @@ Invalid requests still receive FastAPI's standard `422` validation response.
    with a message and a UTC timestamp. A device registered as `offline` has
    no alert until it comes online and then goes offline.
 
+In Swagger, use `POST /devices` to create a device, `GET /devices` and
+`GET /devices/{device_id}` to read it, and `PATCH /devices/{device_id}/status`
+to update it. After restarting Uvicorn from the same directory, use
+`GET /devices/summary` and `GET /alerts` to check the persisted records.
+Run `python -m examples.sqlite_crud_demo` to see all four CRUD actions,
+including Delete, against a temporary database. There is no public Delete
+endpoint, and the demo does not open `netpulse.db`.
+
 ### Compare sequential and concurrent probes
 
 From the project root, run `python -m examples.async_probe_demo`. It prints the
@@ -54,9 +68,9 @@ results and elapsed time for three simulated probes run sequentially and
 concurrently. No server or database is required.
 
 Run tests from the project root with `python -m pytest -q`. Service tests use a
-fresh in-memory repository for each test; no database setup is required.
+fresh in-memory repository and API tests use temporary SQLite files.
 
 The service and offline alert handler use the
 [`DeviceRepository`](app/repositories/contracts.py) protocol.
-`InMemoryDeviceRepository` satisfies it without inheriting from it, and
-`create_app` still wires both consumers to the same in-memory instance.
+Both repositories satisfy it without inheriting from it. The device and alert
+routes use the same request-scoped service dependency.

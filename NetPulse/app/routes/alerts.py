@@ -1,14 +1,14 @@
 from fastapi import APIRouter
 
+from app.dependencies import DeviceServiceDependency
 from app.models import AlertResponse
-from app.services.device_service import DeviceService
 
 
-def create_alert_router(service: DeviceService) -> APIRouter:
+def create_alert_router() -> APIRouter:
     router = APIRouter(tags=["alerts"])
 
     @router.get("/alerts")
-    async def list_alerts() -> list[AlertResponse]:
+    def list_alerts(service: DeviceServiceDependency) -> list[AlertResponse]:
         return service.list_alerts()
 
     return router
