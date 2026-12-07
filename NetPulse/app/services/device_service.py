@@ -9,10 +9,12 @@ from app.models import (
     DeviceResponse,
     DeviceStatus,
     DeviceSummaryResponse,
+    DeviceType,
 )
 from app.repositories.contracts import DeviceRepository
 
 logger = structlog.get_logger(__name__)
+DEFAULT_PAGE_SIZE = 10
 
 
 class DeviceAlreadyExistsError(ValueError):
@@ -31,8 +33,29 @@ class DeviceService:
     def __init__(self, repository: DeviceRepository) -> None:
         self._repository = repository
 
-    def list(self) -> list[DeviceResponse]:
-        return self._repository.list_devices()
+    def list(
+        self,
+        *,
+        status: DeviceStatus | None = None,
+        device_type: DeviceType | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[DeviceResponse]:
+        name_query = search.casefold() if search is not None else None
+        devices = [
+            device
+            for device in self._repository.list_devices()
+            if (status is None or device.status == status)
+            and (device_type is None or device.device_type == device_type)
+            and (name_query is None or name_query in device.name.casefold())
+        ]
+        if limit is None and offset is None:
+            return devices
+        devices.sort(key=lambda device: device.device_id)
+        start = offset if offset is not None else 0
+        page_size = limit if limit is not None else DEFAULT_PAGE_SIZE
+        return devices[start : start + page_size]
 
     def get_device_summary(self) -> DeviceSummaryResponse:
         devices = self._repository.list_devices()

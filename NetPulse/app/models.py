@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 DeviceStatus = Literal["online", "offline"]
+DeviceType = Literal["router", "switch", "server"]
 
 
 class DeviceCreate(BaseModel):
@@ -23,7 +24,7 @@ class DeviceCreate(BaseModel):
     )
 
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-    device_type: Literal["router", "switch", "server"]
+    device_type: DeviceType
     ip_address: IPv4Address
     status: DeviceStatus = "online"
 

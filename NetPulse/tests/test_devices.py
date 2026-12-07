@@ -16,6 +16,7 @@ from app.main import create_app
 from app.models import AlertResponse, DeviceCreate, StatusUpdate
 from app.repositories.sqlalchemy_device_repository import SQLAlchemyDeviceRepository
 from app.services import device_service
+from scripts.seed_devices import main as seed_devices
 
 
 @pytest.fixture(autouse=True)
@@ -317,6 +318,70 @@ def test_get_and_update_device_share_registered_state() -> None:
         assert updated.json() == {**device, "status": "online"}
         assert client.get(path).json() == updated.json()
         assert client.get("/devices").json() == [updated.json()]
+
+
+def test_list_devices_filters_and_paginates_in_device_id_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = iter(UUID(int=value) for value in range(13, 0, -1))
+    monkeypatch.setattr(device_service, "uuid4", lambda: next(ids))
+    with TestClient(create_app()) as client:
+        for index in range(13):
+            assert client.post("/devices", json={
+                "name": f"{'Cisco' if index % 2 == 0 else 'Other'} {index}",
+                "device_type": "router" if index % 2 == 0 else "switch",
+                "status": "offline" if index % 3 == 0 else "online",
+                "ip_address": "192.0.2.1",
+            }).status_code == 201
+
+        all_devices = client.get("/devices").json()
+        assert len(all_devices) == 13
+        assert len(client.get("/devices?status=offline").json()) == 5
+        routers = [device for device in all_devices if device["device_type"] == "router"]
+        assert len(routers) == 7
+        assert client.get("/devices?device_type=router").json() == routers
+        assert client.get("/devices?search=cIsCo").json() == routers
+        ordered = sorted(all_devices, key=lambda device: device["device_id"])
+        response = client.get("/devices?limit=5&offset=5", headers={"X-Request-ID": "page-test"})
+        assert response.headers["X-Request-ID"] == "page-test"
+        assert response.json() == ordered[5:10]
+        assert client.get("/devices?offset=0").json() == ordered[:10]
+        assert client.get("/devices?status=offline&search=Cisco&limit=1").json() == [
+            next(device for device in ordered if device["status"] == "offline" and
+                 device["name"].startswith("Cisco"))
+        ]
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1"])
+def test_list_devices_rejects_invalid_pagination(query: str) -> None:
+    with TestClient(create_app()) as client:
+        assert client.get(f"/devices?{query}").status_code == 422
+
+
+def test_seed_skips_existing_names_without_overwriting(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with TestClient(create_app()) as client:
+        response = client.post("/devices", json={
+            "name": "Cisco-Core-Router-01",
+            "device_type": "router",
+            "ip_address": "192.0.2.99",
+            "status": "offline",
+        })
+        assert response.status_code == 201
+        existing = response.json()
+
+        seed_devices()
+        assert capsys.readouterr().out.endswith("Inserted: 14; skipped: 1\n")
+        devices = client.get("/devices").json()
+        assert len(devices) == 15
+        assert existing in devices
+        assert len(client.get("/devices?status=offline").json()) == 5
+        assert client.get("/alerts").json() == []
+
+        seed_devices()
+        assert capsys.readouterr().out.endswith("Inserted: 0; skipped: 15\n")
+        assert client.get("/devices").json() == devices
 
 
 def test_device_summary_is_empty_before_registration() -> None:

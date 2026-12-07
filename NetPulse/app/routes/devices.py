@@ -1,11 +1,20 @@
+from typing import Annotated
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Query, status
 from starlette.concurrency import run_in_threadpool
 
 from app.dependencies import DeviceServiceDependency
-from app.models import DeviceCreate, DeviceResponse, DeviceSummaryResponse, ErrorResponse, StatusUpdate
+from app.models import (
+    DeviceCreate,
+    DeviceResponse,
+    DeviceStatus,
+    DeviceSummaryResponse,
+    DeviceType,
+    ErrorResponse,
+    StatusUpdate,
+)
 from app.services.probe import simulate_device_probe
 
 logger = structlog.get_logger(__name__)
@@ -15,8 +24,17 @@ def create_device_router() -> APIRouter:
     router = APIRouter(prefix="/devices", tags=["devices"])
 
     @router.get("")
-    def list_devices(service: DeviceServiceDependency) -> list[DeviceResponse]:
-        return service.list()
+    def list_devices(
+        service: DeviceServiceDependency,
+        status: DeviceStatus | None = None,
+        device_type: DeviceType | None = None,
+        search: str | None = None,
+        limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+        offset: Annotated[int | None, Query(ge=0)] = None,
+    ) -> list[DeviceResponse]:
+        return service.list(
+            status=status, device_type=device_type, search=search, limit=limit, offset=offset
+        )
 
     @router.post(
         "",
