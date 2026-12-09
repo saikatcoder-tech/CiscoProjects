@@ -8,6 +8,8 @@
 
 Vite forwards `/api/employees` to FastAPI's `/employees` route for local development and preview. If you deploy the built frontend, configure your host to forward `/api/*` to FastAPI and strip `/api` before forwarding. Keep this directory private unless the deployed API has authentication and authorization; employee records include salaries.
 
+The committed npm lockfile uses `https://registry.npmjs.org/` so Vercel can install dependencies. When updating dependencies on a machine that defaults to an internal registry, pass `--registry=https://registry.npmjs.org/` to `npm install` and check that new lockfile URLs still use the public registry.
+
 ## How the code works
 
 1. `src/App.jsx` opens the employee directory page.
