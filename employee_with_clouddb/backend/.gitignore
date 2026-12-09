@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets and local certificates
+.env
+.env.*
+!.env.example
+*.pem
+
+# Editor settings
+.vscode/
+
+# Build and test files
+build/
+dist/
+*.egg-info/
+.pytest_cache/
