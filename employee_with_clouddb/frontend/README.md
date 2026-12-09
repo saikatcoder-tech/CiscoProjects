@@ -12,9 +12,8 @@ The committed npm lockfile uses `https://registry.npmjs.org/` so Vercel can inst
 
 ## How the code works
 
-1. `src/App.jsx` opens the employee directory page.
-2. `src/pages/EmployeeDirectory.jsx` keeps track of the list, ID search, and currently open popup. React state is data the page remembers; updating it makes React redraw the affected parts.
-3. `src/api/employees.js` sends `GET`, `POST`, `PUT`, and `DELETE` requests to FastAPI and turns failed responses into messages the UI can show. An ID lookup that returns `404` is shown as “Employee not found.”
-4. `src/components/EmployeeTable.jsx` turns each employee record into a table row. Its Edit and Delete buttons tell the page which employee you selected.
-5. `src/components/EmployeeDialog.jsx` reads the popup form or asks for delete confirmation. If saving fails, it keeps the popup open and shows the error. After the API confirms success, the page updates its list without reloading.
-6. `src/index.css` sets the shared fonts and colors. `src/App.css` styles the directory and popups, with a scrollable table on narrow screens.
+1. `src/main.jsx` starts React and wraps the app in `BrowserRouter`.
+2. `src/App.jsx` holds the header, footer, and routes. The employee directory is at `/`.
+3. `src/pages/EmployeeDirectory.jsx` loads the list and defines its search, add, edit, and delete requests using Axios. Each handler calls the API directly. An ID lookup that returns `404` shows “Employee not found.”
+4. The same page returns the table and popups as JSX. Failed saves show a message in the popup. Successful saves update the list without reloading.
+5. Tailwind classes style the JSX. `src/index.css` loads Tailwind and sets the shared font, colors, and focus styles.
