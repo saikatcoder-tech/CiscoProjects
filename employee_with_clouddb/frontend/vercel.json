@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://fieldwork-5xce.onrender.com/:path*"
+    }
+  ]
+}
